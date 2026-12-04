@@ -124,12 +124,18 @@ class CameraSource(object):
 
     def _list_files(self, camera, folder='/'):
         # get files
-        for name in camera.folder_list_files(folder).keys():
+        try:
+            files = camera.folder_list_files(folder).keys()
+        except gp.GPhoto2Error as ex:
+            logger.error('list files "%s": %s', folder, str(ex))
+            files = []
+        for name in files:
             if os.path.splitext(name)[1].lower() not in self.image_types:
                 continue
             try:
                 info = camera.file_get_info(folder, name)
-            except gp.GPhoto2Error:
+            except gp.GPhoto2Error as ex:
+                logger.error('get info "%s/%s": %s', folder, name, str(ex))
                 yield None
             timestamp = datetime.utcfromtimestamp(info.file.mtime)
             yield {'camera'    : self.model,
@@ -139,7 +145,12 @@ class CameraSource(object):
                    'size'      : info.file.size,
                    'timestamp' : timestamp}
         # recurse over subfolders
-        for name in camera.folder_list_folders(folder).keys():
+        try:
+            folders = camera.folder_list_folders(folder).keys()
+        except gp.GPhoto2Error as ex:
+            logger.error('list folders "%s": %s', folder, str(ex))
+            folders = []
+        for name in folders:
             yield from self._list_files(camera, os.path.join(folder, name))
 
     def get_file_data(self):
@@ -579,6 +590,7 @@ class ImporterTab(QtWidgets.QWidget):
             for file_data in self.source.get_file_data():
                 if not file_data:
                     self._fail()
+                    return
                 file_data['dest_path'] = self.path_format.transform(file_data)
                 self.file_list.addItem(ListItem(self, file_data))
             self.sort_file_list()
