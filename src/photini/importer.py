@@ -122,6 +122,21 @@ class CameraSource(object):
         finally:
             camera.exit()
 
+    def _find_dcim(self, camera, folder='/'):
+        # recurse over subfolders
+        try:
+            folders = camera.folder_list_folders(folder).keys()
+        except gp.GPhoto2Error as ex:
+            logger.error('list folders "%s": %s', folder, str(ex))
+            folders = []
+        if 'DCIM' in folders:
+            return os.path.join(folder, 'DCIM')
+        for name in folders:
+            result = self._find_dcim(camera, os.path.join(folder, name))
+            if result:
+                return result
+        return None
+
     def _list_files(self, camera, folder='/'):
         # get files
         try:
@@ -155,8 +170,9 @@ class CameraSource(object):
 
     def get_file_data(self):
         with self.session() as camera:
+            folder = self._find_dcim(camera) or '/'
             try:
-                yield from self._list_files(camera)
+                yield from self._list_files(camera, folder=folder)
             except gp.GPhoto2Error:
                 # camera is no longer visible
                 yield None
