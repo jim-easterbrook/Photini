@@ -23,6 +23,7 @@ import math
 import os
 import re
 
+import oauthlib
 import requests
 from requests_oauthlib import OAuth2Session
 from requests_toolbelt import MultipartEncoder, MultipartEncoderMonitor
@@ -37,7 +38,7 @@ from photini.widgets.text import TextEdit
 logger = logging.getLogger(__name__)
 translate = QtCore.QCoreApplication.translate
 
-# Pixelfed API: https://docs.pixelfed.org/technical-documentation/api/
+# Pixelfed API: https://developers.pixelfed.org/api
 # Endpoint list: https://github.com/pixelfed/pixelfed/blob/dev/routes/api.php
 
 
@@ -434,10 +435,25 @@ class PixelfedUser(UploaderUser):
             # often get more scopes than asked for, which upsets
             # requests_oauthlib
             os.environ['OAUTHLIB_RELAX_TOKEN_SCOPE'] = '1'
-            token = session.fetch_token(
-                self.client_data['api_base_url'] + '/oauth/token',
-                client_secret=self.client_data['client_secret'],
-                code=result['code'][0])
+            try:
+                token = session.fetch_token(
+                    self.client_data['api_base_url'] + '/oauth/token',
+                    client_secret=self.client_data['client_secret'],
+                    code=result['code'][0])
+            except oauthlib.oauth2.InvalidClientError:
+                instance = self.client_data['name']
+                logger.error(
+                    'Server "%s" does not know Photini id %s. Try again.',
+                    instance, self.client_data['client_id'])
+                self.config_store.delete('pixelfed', 'instance')
+                self.instances.remove(instance)
+                del self.instance_data[instance]
+                section = 'pixelfed ' + instance
+                if section in key_store.config:
+                    del key_store.config[section]
+                elif instance in self.local_config.config:
+                    del self.local_config.config[instance]
+                return
         if 'access_token' not in token:
             logger.info('No access token received')
             return
@@ -446,7 +462,8 @@ class PixelfedUser(UploaderUser):
 
     def unauthorise(self):
         if (self.client_data['version']['pixelfed']
-                and self.client_data['version']['pixelfed'] < (0, 12)):
+                and (self.client_data['version']['pixelfed'] < (0, 12)
+                     or self.client_data['version']['pixelfed'] >= (0, 15))):
             return
         data = {
             'client_id': self.client_data['client_id'],
