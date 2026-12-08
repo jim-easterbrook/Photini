@@ -151,85 +151,69 @@ class PixelfedSession(UploaderSession):
                     self.client_data['name'], media_id))})
 
 
-class ChooseInstance(QtWidgets.QDialog):
-    def __init__(self, default=None, instances=[], **kw):
-        super(ChooseInstance, self).__init__(**kw)
-        self.setWindowTitle(translate(
-            'PixelfedTab', 'Photini: choose instance'))
-        self.setLayout(QtWidgets.QVBoxLayout())
-        # text
-        self.layout().addWidget(QtWidgets.QLabel(
-            '<h3>{}</h3>'.format(translate(
-            'PixelfedTab', 'Choose an instance'))))
-        self.layout().addWidget(QtWidgets.QLabel(translate(
-            'PixelfedTab', 'Which Pixelfed instance hosts your account?')))
-        # list of instances
-        scroll_area = QtWidgets.QScrollArea()
-        scroll_area.setWidgetResizable(True)
-        self.layout().addWidget(scroll_area)
-        panel = QtWidgets.QWidget()
-        panel.setLayout(QtWidgets.QGridLayout())
-        self.buttons = []
-        row = 0
-        for instance in instances:
-            button = QtWidgets.QRadioButton(instance)
-            button.setChecked(instance == default)
-            self.buttons.append(button)
-            panel.layout().addWidget(button, row, 0, 1, 2)
-            row += 1
-        # any other instance
-        button = QtWidgets.QRadioButton(translate('PixelfedTab', 'Other'))
-        self.buttons.append(button)
-        button.setEnabled(False)
-        panel.layout().addWidget(button, row, 0)
-        self.other_text = QtWidgets.QLineEdit()
-        self.other_text.textChanged.connect(self.text_changed)
-        panel.layout().addWidget(self.other_text, row, 1)
-        # add panel to scroll area now its size is known
-        scroll_area.setWidget(panel)
-        # ok & cancel buttons
-        button_box = QtWidgets.QDialogButtonBox(
-            QtWidgets.QDialogButtonBox.StandardButton.Cancel)
-        self.ok_button = button_box.addButton(
-            QtWidgets.QDialogButtonBox.StandardButton.Ok)
-        button_box.accepted.connect(self.accept)
-        button_box.rejected.connect(self.reject)
-        self.layout().addWidget(button_box)
-        for button in self.buttons:
-            button.toggled.connect(self.button_toggled)
-        self.button_toggled()
-
-    @QtSlot(str)
-    @catch_all()
-    def text_changed(self, value):
-        self.buttons[-1].setChecked(bool(value))
-        self.buttons[-1].setEnabled(bool(value))
-
-    @QtSlot(bool)
-    @catch_all()
-    def button_toggled(self, value=None):
-        for button in self.buttons:
-            if button.isChecked():
-                self.ok_button.setEnabled(True)
-                return
-        self.ok_button.setEnabled(False)
-
-    def execute(self):
-        if execute(self) != QtWidgets.QDialog.DialogCode.Accepted:
-            return None
-        for button in self.buttons:
-            if button.isChecked():
-                if button == self.buttons[-1]:
-                    return self.other_text.text().strip().strip('/')
-                return button.text()
-        return None
-
-
 class PixelfedUser(UploaderUser):
     new_instance_config = QtSignal(dict)
     logger = logger
-    config_section = 'pixelfed'
     scopes = ['read', 'write']
+
+    def __init__(self, *arg, **kw):
+        self.config_section = 'pixelfed'
+        super(PixelfedUser, self).__init__(*arg, **kw)
+        self.config_store = self.app.config_store
+        instance = self.config_store.get('pixelfed', 'instance')
+        if instance:
+            # update stored token, if any
+            token = self.get_password()
+            if token:
+                self.set_password(None)
+            self.config_section = 'pixelfed ' + instance
+            if token:
+                self.set_password(token)
+        # add drop down to add or select a server
+        self.server_list = QtWidgets.QComboBox()
+        # add known instances
+        self.local_config = BaseConfigStore('pixelfed')
+        for section in self.local_config.config.sections():
+            self.server_list.addItem(section)
+            if section == instance:
+                self.server_list.setCurrentIndex(self.server_list.count() - 1)
+        # last row is for a server to be added
+        self.new_instance = translate('Widgets', '<new>')
+        self.server_list.addItem(self.new_instance)
+        self.server_list.setInsertPolicy(
+            self.server_list.InsertPolicy.InsertAtCurrent)
+        self.select_server(self.server_list.currentIndex(), log_in=False)
+        self.server_list.activated.connect(self.select_server)
+        self.addWidget(self.server_list, 1, 0)
+
+    @QtSlot(int)
+    @catch_all()
+    def select_server(self, idx, log_in=True):
+        self.user_data = {}
+        self.connection_changed.emit(False)
+        instance = self.server_list.itemText(idx)
+        if instance == self.new_instance:
+            self.connect_button.setEnabled(False)
+            self.server_list.insertItem(0, '')
+            self.server_list.setCurrentIndex(0)
+            self.server_list.setEditable(True)
+            self.server_list.lineEdit().setPlaceholderText('<instance>')
+            self.server_list.lineEdit().editingFinished.connect(self.new_server)
+            return
+        self.server_list.setEditable(False)
+        self.connect_button.setEnabled(True)
+        self.config_section = 'pixelfed ' + instance
+        self.config_store.set('pixelfed', 'instance', instance)
+        if log_in:
+            self.log_in(do_auth=False)
+
+    @QtSlot()
+    @catch_all()
+    def new_server(self):
+        if self.server_list.currentText():
+            self.select_server(0, log_in=True)
+        else:
+            self.server_list.removeItem(0)
 
     def on_connect(self, widgets):
         with self.session(parent=self) as session:
@@ -331,37 +315,20 @@ class PixelfedUser(UploaderUser):
                         }
 
     def load_user_data(self):
-        self.config_store = QtWidgets.QApplication.instance().config_store
-        # get list of known instances
-        self.instances = []
-        self.instance_data = {}
-        # registered instances
-        for section in key_store.config.sections():
-            name, sep, instance = section.partition(' ')
-            if name != 'pixelfed':
-                continue
-            instance_data = {'name': instance,
-                             'api_base_url': 'https://' + instance}
-            for option in key_store.config.options(section):
-                instance_data[option] = key_store.get(section, option)
-            self.instances.append(instance)
-            self.instance_data[instance] = instance_data
-        # locally registered instances
-        self.local_config = BaseConfigStore('pixelfed')
-        for instance in self.local_config.config.sections():
-            if instance in self.instances:
-                continue
-            instance_data = {'name': instance,
-                             'api_base_url': 'https://' + instance}
-            for option in self.local_config.config.options(instance):
-                instance_data[option] = self.local_config.get(instance, option)
-            self.instances.append(instance)
-            self.instance_data[instance] = instance_data
-        # last used instance
-        instance = self.config_store.get('pixelfed', 'instance')
+        instance = self.server_list.currentText()
         if not instance:
             return False
-        self.client_data = self.instance_data[instance]
+        data = {'name': instance,
+                'api_base_url': 'https://' + instance}
+        if instance in self.local_config.config:
+            for option in self.local_config.config.options(instance):
+                data[option] = self.local_config.get(instance, option)
+        if 'client_id' not in data:
+            data = self.register_app(instance)
+        if not data:
+            self.server_list.removeItem(self.server_list.currentIndex())
+            return False
+        self.client_data = data
         # get user access token
         token = self.get_password()
         if not token:
@@ -381,22 +348,7 @@ class PixelfedUser(UploaderUser):
         session.new_token.connect(self.new_token)
         return session
 
-    def authorise(self):
-        dialog = ChooseInstance(
-            parent=self.parentWidget(), default=self.client_data['name'],
-            instances=self.instances)
-        instance = dialog.execute()
-        if not instance:
-            return
-        if not self.register_app(instance):
-            return
-        self.config_store.set('pixelfed', 'instance', instance)
-        super(PixelfedUser, self).authorise()
-
     def register_app(self, instance):
-        if instance in self.instance_data:
-            self.client_data = self.instance_data[instance]
-            return True
         # create new registration
         api_base_url = 'https://' + instance
         data = {
@@ -408,22 +360,19 @@ class PixelfedUser(UploaderUser):
         rsp = PixelfedSession.check_response(requests.post(
             api_base_url + '/api/v1/apps', data=data, timeout=20))
         if not rsp:
-            return False
+            return None
         client_id = rsp['client_id']
         client_secret = rsp['client_secret']
         # store result
         self.local_config.set(instance, 'client_id', client_id)
         self.local_config.set(instance, 'client_secret', client_secret)
         self.local_config.save()
-        self.client_data = {
+        return {
             'name': instance,
             'api_base_url': api_base_url,
             'client_id': client_id,
             'client_secret': client_secret,
             }
-        self.instances.append(instance)
-        self.instance_data[instance] = self.client_data
-        return True
 
     def auth_exchange(self, redirect_uri):
         with OAuth2Session(self.client_data['client_id'],
@@ -440,38 +389,20 @@ class PixelfedUser(UploaderUser):
                     self.client_data['api_base_url'] + '/oauth/token',
                     client_secret=self.client_data['client_secret'],
                     code=result['code'][0])
-            except oauthlib.oauth2.InvalidClientError:
+            except Exception as ex:
                 instance = self.client_data['name']
-                logger.error(
-                    'Server "%s" does not know Photini id %s. Try again.',
-                    instance, self.client_data['client_id'])
-                self.config_store.delete('pixelfed', 'instance')
-                self.instances.remove(instance)
-                del self.instance_data[instance]
-                section = 'pixelfed ' + instance
-                if section in key_store.config:
-                    del key_store.config[section]
-                elif instance in self.local_config.config:
-                    del self.local_config.config[instance]
+                logger.error('%s: %s', instance, str(ex))
+                if isinstance(ex, oauthlib.oauth2.InvalidClientError):
+                    self.config_store.delete('pixelfed', 'instance')
+                    if instance in self.local_config.config:
+                        del self.local_config.config[instance]
+                        self.local_config.save()
                 return
         if 'access_token' not in token:
             logger.info('No access token received')
             return
         self.new_token(token)
         self.connection_changed.emit(True)
-
-    def unauthorise(self):
-        if (self.client_data['version']['pixelfed']
-                and (self.client_data['version']['pixelfed'] < (0, 12)
-                     or self.client_data['version']['pixelfed'] >= (0, 15))):
-            return
-        data = {
-            'client_id': self.client_data['client_id'],
-            'client_secret': self.client_data['client_secret'],
-            'token': self.user_data['token']['access_token']
-            }
-        PixelfedSession.check_response(requests.post(
-            self.client_data['api_base_url'] + '/oauth/revoke', data=data))
 
     @QtSlot(dict)
     @catch_all()

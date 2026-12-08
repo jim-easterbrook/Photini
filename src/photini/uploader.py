@@ -246,7 +246,7 @@ class UploaderUser(QtWidgets.QGridLayout):
             translate('UploaderTabsAll', 'Log out'))
         self.connect_button.click_start.connect(self.log_in)
         self.connect_button.click_stop.connect(self.log_out)
-        self.addWidget(self.connect_button, 1, 0)
+        self.addWidget(self.connect_button, 2, 0)
         # other init
         self.client_data = {'name': self.config_section}
         if key_store.config.has_section(self.config_section):
@@ -285,9 +285,9 @@ class UploaderUser(QtWidgets.QGridLayout):
     @QtSlot()
     @catch_all()
     def log_out(self):
-        if self.app.user_keys.get_password(self.config_section):
+        if self.get_password():
             self.unauthorise()
-            self.app.user_keys.delete_password(self.config_section)
+            self.set_password(None)
         self.user_data = {}
         self.connection_changed.emit(False)
 
@@ -368,7 +368,10 @@ class UploaderUser(QtWidgets.QGridLayout):
         return self.app.user_keys.get_password(self.config_section)
 
     def set_password(self, password):
-        self.app.user_keys.set_password(self.config_section, password)
+        if password:
+            self.app.user_keys.set_password(self.config_section, password)
+        else:
+            self.app.user_keys.delete_password(self.config_section)
 
 
 class AlbumList(QtWidgets.QWidget):
