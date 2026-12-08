@@ -28,7 +28,7 @@ import requests
 from requests_oauthlib import OAuth2Session
 from requests_toolbelt import MultipartEncoder, MultipartEncoderMonitor
 
-from photini.configstore import BaseConfigStore, key_store
+from photini.configstore import BaseConfigStore
 from photini.pyqt import *
 from photini.uploader import (
     PhotiniUploader, UploadAborted, UploaderSession, UploaderUser)
@@ -152,7 +152,7 @@ class PixelfedSession(UploaderSession):
 
 
 class PixelfedUser(UploaderUser):
-    new_instance_config = QtSignal(dict)
+    set_max_attachments = QtSignal(int)
     logger = logger
     scopes = ['read', 'write']
 
@@ -237,7 +237,8 @@ class PixelfedUser(UploaderUser):
                 self.instance_config = session.api_call('/api/v1/instance')
             if not self.instance_config:
                 yield 'connected', False
-            self.new_instance_config.emit(self.instance_config)
+            self.set_max_attachments.emit(self.instance_config[
+                'configuration']['statuses']['max_media_attachments'])
             widgets['status'].set_length(self.instance_config[
                 'configuration']['statuses']['max_characters'])
             version = self.instance_config['version']
@@ -421,11 +422,10 @@ class ThumbList(QtWidgets.QWidget):
         self.image_selection = []
         self.max_media_attachments = 4
 
-    @QtSlot(dict)
+    @QtSlot(int)
     @catch_all()
-    def new_instance_config(self, config):
-        self.max_media_attachments = config[
-            'configuration']['statuses']['max_media_attachments']
+    def set_max_attachments(self, max_media_attachments):
+        self.max_media_attachments = max_media_attachments
         self.new_selection(self.app.image_list.get_selected_images())
 
     def get_selected_images(self):
@@ -499,8 +499,8 @@ class TabWidget(PhotiniUploader):
         scroll_area = ScrollArea()
         scroll_area.setMinimumWidth(width_for_text(scroll_area, 'x' * 14))
         self.widget['thumb_list'] = ThumbList(scroll_area=scroll_area)
-        self.user_widget.new_instance_config.connect(
-            self.widget['thumb_list'].new_instance_config)
+        self.user_widget.set_max_attachments.connect(
+            self.widget['thumb_list'].set_max_attachments)
         scroll_area.setWidget(self.widget['thumb_list'])
         scroll_area.setWidgetResizable(True)
         scroll_area.setVerticalScrollBarPolicy(
