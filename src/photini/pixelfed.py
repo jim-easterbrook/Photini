@@ -117,14 +117,9 @@ class PixelfedSession(UploaderSession):
                 data = MultipartEncoderMonitor(
                     MultipartEncoder(fields=fields), self.progress)
                 self.upload_progress.emit({'busy': False})
-                endpoint = '/api/v1/media'
-                if (self.client_data['version']['mastodon'] >= (3, 1, 3) or
-                    (self.client_data['version']['pixelfed'] and
-                     self.client_data['version']['pixelfed'] >= (0, 11, 3))):
-                    endpoint = '/api/v2/media'
                 rsp = self.api_call(
-                    endpoint, method='POST', data=data,
-                    headers={'Content-Type': data.content_type})
+                    self.client_data['media_endpoint'], method='POST',
+                    data=data, headers={'Content-Type': data.content_type})
             self.upload_progress.emit({'busy': True})
             if rsp is None:
                 self.upload_progress.emit({
@@ -231,40 +226,44 @@ class PixelfedUser(UploaderUser):
                 session.api.get(icon_url), decode=False)
             yield 'user', (account['display_name'], rsp and rsp.content)
             # get instance info
-            self.client_data['version'] = {'mastodon': None, 'pixelfed': None}
-            self.instance_config = session.api_call('/api/v2/instance')
-            if not self.instance_config:
-                self.instance_config = session.api_call('/api/v1/instance')
-            if not self.instance_config:
+            instance_config = session.api_call('/api/v2/instance')
+            if not instance_config:
+                instance_config = session.api_call('/api/v1/instance')
+            if not instance_config:
                 yield 'connected', False
-            self.set_max_attachments.emit(self.instance_config[
-                'configuration']['statuses']['max_media_attachments'])
-            widgets['status'].set_length(self.instance_config[
-                'configuration']['statuses']['max_characters'])
-            version = self.instance_config['version']
+            version = instance_config['version']
             logger.info('server version "%s"', version)
             match = re.match(r'(\d+)\.(\d+)\.(\d+)', version)
             if match:
-                self.client_data['version']['mastodon'] = tuple(
-                    int(x) for x in match.groups())
+                mastodon_version = tuple(int(x) for x in match.groups())
+            else:
+                logger.error('Unrecognised version "%s"', version)
+                yield 'connected', False
             match = re.search(r'Pixelfed\s+(\d+)\.(\d+)\.(\d+)', version)
             if match:
-                self.client_data['version']['pixelfed'] = tuple(
-                    int(x) for x in match.groups())
-            self.unavailable['albums'] = not (
-                self.client_data['version']['pixelfed']
-                and self.client_data['version']['pixelfed'] >= (0, 11, 4))
+                pixelfed_version = tuple(int(x) for x in match.groups())
+            else:
+                pixelfed_version = (0, 0, 0)
+            if pixelfed_version >= (0, 14, 4):
+                pixelfed_config = session.api_call('/api/v2.1/config')
+            else:
+                pixelfed_config = {}
+            mastodon_config = instance_config['configuration']
+            self.set_max_attachments.emit(
+                mastodon_config['statuses']['max_media_attachments'])
+            widgets['status'].set_length(
+                mastodon_config['statuses']['max_characters'])
+            if pixelfed_version >= (0, 11, 3) or mastodon_version >= (3, 1, 3):
+                self.client_data['media_endpoint'] = '/api/v2/media'
+            else:
+                self.client_data['media_endpoint'] = '/api/v1/media'
+            self.unavailable['albums'] = pixelfed_version < (0, 11, 4)
             self.unavailable['comments_disabled'] = self.unavailable['albums']
-            self.unavailable['license'] = not (
-                self.client_data['version']['pixelfed']
-                and self.client_data['version']['pixelfed'] >= (0, 11, 1))
-            self.unavailable['new_album'] = not (
-                self.client_data['version']['pixelfed']
-                and self.client_data['version']['pixelfed'] >= (99, 0, 0))
-            self.unavailable['sync_remote'] = not (
-                self.client_data['version']['pixelfed']
-                and self.client_data['version']['pixelfed'] >= (0, 10, 6))
-            media = self.instance_config['configuration']['media_attachments']
+            self.unavailable['license'] = pixelfed_version < (0, 11, 1)
+            self.unavailable['new_album'] = pixelfed_version < (99, 0, 0)
+            self.unavailable['sync_remote'] = pixelfed_version < (0, 10, 6)
+            media = mastodon_config['media_attachments']
+            self.supported_mime_types = media['supported_mime_types']
             self.max_size = {
                 'image': {'bytes': media['image_size_limit'],
                           'pixels': media['image_matrix_limit']},
@@ -282,11 +281,9 @@ class PixelfedUser(UploaderUser):
                 prefs['posting:default:sensitive'])
             widgets['visibility'].set_value(
                 prefs['posting:default:visibility'])
-            if self.client_data['version']['pixelfed']:
+            if pixelfed_version >= (0, 11, 9):
                 self.compose_settings = session.api_call(
                     '/api/v1.1/compose/settings')
-                if self.compose_settings is None:
-                    yield 'connected', False
                 if 'default_license' in self.compose_settings:
                     widgets['license'].set_value(
                         int(self.compose_settings['default_license']))
@@ -303,6 +300,12 @@ class PixelfedUser(UploaderUser):
             # get collections
             if self.unavailable['albums']:
                 return
+            if pixelfed_config:
+                max_collection_length = pixelfed_config[
+                    'limits']['collections']['max_collection_length']
+            else:
+                # default max collection length is 100
+                max_collection_length = 100
             for collection in session.api_call(
                     '/api/v1.1/collections/accounts/{}'.format(
                         self.user_data['id'])) or []:
@@ -311,8 +314,8 @@ class PixelfedUser(UploaderUser):
                         'title': collection['title'] or 'Untitled',
                         'description': collection['description'],
                         'id': collection['id'],
-                        # default max collection length is 100
-                        'writeable': collection['post_count'] < 100,
+                        'writeable': collection[
+                            'post_count'] < max_collection_length,
                         }
 
     def load_user_data(self):
@@ -607,8 +610,7 @@ class TabWidget(PhotiniUploader):
             self.widget['sensitive'].setEnabled(True)
 
     def accepted_image_type(self, file_type):
-        return file_type in self.user_widget.instance_config[
-            'configuration']['media_attachments']['supported_mime_types']
+        return file_type in self.user_widget.supported_mime_types
 
     def process_image(self, image):
         image = self.read_image(image)
