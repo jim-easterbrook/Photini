@@ -146,6 +146,12 @@ class PixelfedSession(UploaderSession):
                     self.client_data['name'], media_id))})
 
 
+def cfg_get(value, key, *arg):
+    if arg:
+        return cfg_get(value.get(key, {}), *arg)
+    return value.get(key)
+
+
 class PixelfedUser(UploaderUser):
     set_max_attachments = QtSignal(int)
     logger = logger
@@ -245,9 +251,11 @@ class PixelfedUser(UploaderUser):
             else:
                 pixelfed_version = (0, 0, 0)
             if pixelfed_version >= (0, 14, 4):
-                pixelfed_config = session.api_call('/api/v2.1/config')
+                pixelfed_config = session.api_call('/api/v2.1/config') or {}
             else:
                 pixelfed_config = {}
+            collections_api = cfg_get(
+                pixelfed_config, 'features', 'collections','api_version')
             mastodon_config = instance_config['configuration']
             self.set_max_attachments.emit(
                 mastodon_config['statuses']['max_media_attachments'])
@@ -260,7 +268,7 @@ class PixelfedUser(UploaderUser):
             self.unavailable['albums'] = pixelfed_version < (0, 11, 4)
             self.unavailable['comments_disabled'] = self.unavailable['albums']
             self.unavailable['license'] = pixelfed_version < (0, 11, 1)
-            self.unavailable['new_album'] = pixelfed_version < (99, 0, 0)
+            self.unavailable['new_album'] = collections_api != '1.2'
             self.unavailable['sync_remote'] = pixelfed_version < (0, 10, 6)
             media = mastodon_config['media_attachments']
             self.supported_mime_types = media['supported_mime_types']
@@ -300,23 +308,36 @@ class PixelfedUser(UploaderUser):
             # get collections
             if self.unavailable['albums']:
                 return
-            if pixelfed_config:
-                max_collection_length = pixelfed_config[
-                    'limits']['collections']['max_collection_length']
+            if collections_api == '1.2':
+                endpoint = '/api/v1.2/collections/self'
+                params = {}
+                while True:
+                    rsp = session.api_call(endpoint, params=params)
+                    collections = rsp['data']
+                    for collection in collections:
+                        collection['writeable'] = collection[
+                            'post_count'] < collection['max_posts']
+                        yield 'album', collection
+                    params['cursor'] = rsp['meta']['next_cursor']
+                    if not params['cursor']:
+                        break
             else:
                 # default max collection length is 100
-                max_collection_length = 100
-            for collection in session.api_call(
-                    '/api/v1.1/collections/accounts/{}'.format(
-                        self.user_data['id'])) or []:
-                if collection:
-                    yield 'album', {
-                        'title': collection['title'] or 'Untitled',
-                        'description': collection['description'],
-                        'id': collection['id'],
-                        'writeable': collection[
-                            'post_count'] < max_collection_length,
-                        }
+                max_collection_length = cfg_get(
+                    pixelfed_config, 'limits', 'collections',
+                    'max_collection_length') or 100
+                endpoint = '/api/v1.1/collections/accounts/{}'.format(
+                    self.user_data['id'])
+                params = {'page': 1}
+                while True:
+                    collections = session.api_call(endpoint, params=params)
+                    if not collections:
+                        break
+                    for collection in collections:
+                        collection['writeable'] = collection[
+                            'post_count'] < max_collection_length
+                        yield 'album', collection
+                    params['page'] += 1
 
     def load_user_data(self):
         instance = self.server_list.currentText()
@@ -834,6 +855,16 @@ class TabWidget(PhotiniUploader):
             default='public', with_multiple=False)
         dialog.layout().addRow(
             translate('PixelfedTab', 'Collection visibility'), visibility)
+        sort = DropDownSelector(
+            'sort', values = (
+                (translate('PixelfedTab', 'Oldest first'), 'oldest'),
+                (translate('PixelfedTab', 'Newest first'), 'recent')),
+            default='oldest', with_multiple=False)
+        dialog.layout().addRow(
+            translate('PixelfedTab', 'Post sorting'), sort)
+        sensitive = QtWidgets.QCheckBox(
+            translate('PixelfedTab', 'Sensitive/NSFW content'))
+        dialog.layout().addRow('', sensitive)
         button_box = QtWidgets.QDialogButtonBox(
             QtWidgets.QDialogButtonBox.StandardButton.Ok |
             QtWidgets.QDialogButtonBox.StandardButton.Cancel)
@@ -846,20 +877,15 @@ class TabWidget(PhotiniUploader):
             'title': title.toPlainText(),
             'description': description.toPlainText(),
             'visibility': visibility.get_value(),
+            'sort': sort.get_value(),
+            'sensitive': sensitive.isChecked(),
             }
         if not data['title']:
             return
-        # currently no known endpoint to create a collection
-        return
         with self.user_widget.session(parent=self) as session:
-            # this endpoint doesn't exist
-            album = session.api_call('/api/v1.1/collections/create')
-            # this endpoint updates an existing album
-            album = session.api_call(
-                '/api/v1.1/collections/update/{}'.format(
-                    album['id']), data=data)
-        widget = self.widget['albums'].add_album(
-            {'title': album['title'], 'description': album['description'],
-             'id': album['id'], 'writeable': True},
-            index=0)
-        widget.setChecked(True)
+            collection = session.api_call(
+                '/api/v1.2/collections/', method='POST', data=data)
+        if collection:
+            collection['writeable'] = True
+            widget = self.widget['albums'].add_album(collection, index=0)
+            widget.setChecked(True)
