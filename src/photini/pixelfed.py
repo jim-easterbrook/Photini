@@ -38,6 +38,7 @@ from photini.widgets.text import TextEdit
 logger = logging.getLogger(__name__)
 translate = QtCore.QCoreApplication.translate
 
+# Mastodon API: https://docs.joinmastodon.org/methods/
 # Pixelfed API: https://developers.pixelfed.org/api
 # Endpoint list: https://github.com/pixelfed/pixelfed/blob/dev/routes/api.php
 
@@ -117,9 +118,8 @@ class PixelfedSession(UploaderSession):
                 data = MultipartEncoderMonitor(
                     MultipartEncoder(fields=fields), self.progress)
                 self.upload_progress.emit({'busy': False})
-                rsp = self.api_call(
-                    self.client_data['media_endpoint'], method='POST',
-                    data=data, headers={'Content-Type': data.content_type})
+                rsp = self.api_call('/api/v2/media', method='POST', data=data,
+                                    headers={'Content-Type': data.content_type})
             self.upload_progress.emit({'busy': True})
             if rsp is None:
                 self.upload_progress.emit({
@@ -234,8 +234,6 @@ class PixelfedUser(UploaderUser):
             # get instance info
             instance_config = session.api_call('/api/v2/instance')
             if not instance_config:
-                instance_config = session.api_call('/api/v1/instance')
-            if not instance_config:
                 yield 'connected', False
             version = instance_config['version']
             logger.info('server version "%s"', version)
@@ -245,6 +243,11 @@ class PixelfedUser(UploaderUser):
             else:
                 logger.error('Unrecognised version "%s"', version)
                 yield 'connected', False
+            if mastodon_version < (3, 1, 3):
+                logger.error('Server version "%s" is not supported', version)
+                yield 'connected', False
+            mastodon_api = cfg_get(
+                instance_config, 'api_versions', 'mastodon') or 0
             match = re.search(r'Pixelfed\s+(\d+)\.(\d+)\.(\d+)', version)
             if match:
                 pixelfed_version = tuple(int(x) for x in match.groups())
@@ -261,10 +264,6 @@ class PixelfedUser(UploaderUser):
                 mastodon_config['statuses']['max_media_attachments'])
             widgets['status'].set_length(
                 mastodon_config['statuses']['max_characters'])
-            if pixelfed_version >= (0, 11, 3) or mastodon_version >= (3, 1, 3):
-                self.client_data['media_endpoint'] = '/api/v2/media'
-            else:
-                self.client_data['media_endpoint'] = '/api/v1/media'
             self.unavailable['albums'] = pixelfed_version < (0, 11, 4)
             self.unavailable['comments_disabled'] = self.unavailable['albums']
             self.unavailable['license'] = pixelfed_version < (0, 11, 1)
