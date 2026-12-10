@@ -375,7 +375,7 @@ class UploaderUser(QtWidgets.QGridLayout):
 
 
 class AlbumList(QtWidgets.QWidget):
-    def __init__(self, *arg, max_selected=0, **kw):
+    def __init__(self, *arg, max_selected=0, group_widget=None, **kw):
         super(AlbumList, self).__init__(*arg, **kw)
         self.setLayout(QtWidgets.QVBoxLayout())
         self.layout().setSpacing(0)
@@ -383,7 +383,12 @@ class AlbumList(QtWidgets.QWidget):
             QtWidgets.QLayout.SizeConstraint.SetMinAndMaxSize)
         self.album_widgets = []
         self.max_selected = max_selected
+        self.group_widget = group_widget
         self.checked_widgets = []
+
+    @catch_all()
+    def setEnabled(self, enabled):
+        self.group_widget.setEnabled(enabled)
 
     def add_album(self, album, index=-1):
         widget = QtWidgets.QCheckBox(album['title'].replace('&', '&&'))
@@ -487,7 +492,8 @@ class PhotiniUploader(QtWidgets.QWidget):
         group.layout().addWidget(QtWidgets.QLabel(label))
         scrollarea = QtWidgets.QScrollArea()
         scrollarea.setFrameStyle(scrollarea.Shape.NoFrame)
-        self.widget['albums'] = AlbumList(max_selected=max_selected)
+        self.widget['albums'] = AlbumList(
+            max_selected=max_selected, group_widget=group)
         scrollarea.setWidget(self.widget['albums'])
         group.layout().addWidget(scrollarea)
         column.addWidget(group, 0, 0)
