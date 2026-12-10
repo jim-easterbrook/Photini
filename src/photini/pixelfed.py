@@ -267,6 +267,9 @@ class PixelfedUser(UploaderUser):
             self.unavailable['albums'] = pixelfed_version < (0, 11, 4)
             self.unavailable['comments_disabled'] = self.unavailable['albums']
             self.unavailable['license'] = pixelfed_version < (0, 11, 1)
+            # don't know when quote_approval_policy was added to Pixelfed
+            self.unavailable['quote_approval_policy'] = not (
+                mastodon_api >= 7 or pixelfed_version >= (0, 0, 1))
             self.unavailable['new_album'] = collections_api != '1.2'
             self.unavailable['sync_remote'] = pixelfed_version < (0, 10, 6)
             media = mastodon_config['media_attachments']
@@ -288,6 +291,8 @@ class PixelfedUser(UploaderUser):
                 prefs['posting:default:sensitive'])
             widgets['visibility'].set_value(
                 prefs['posting:default:visibility'])
+            widgets['quote_approval_policy'].set_value(
+                prefs.get('posting:default:quote_policy', 'public'))
             if pixelfed_version >= (0, 11, 9):
                 self.compose_settings = session.api_call(
                     '/api/v1.1/compose/settings')
@@ -603,22 +608,33 @@ class TabWidget(PhotiniUploader):
             default=1, with_multiple=False)
         group.layout().addRow(
             translate('PixelfedTab', 'Licence'), self.widget['license'])
+        # quote_approval_policy
+        self.widget['quote_approval_policy'] = DropDownSelector(
+            'quote_approval_policy', values=(
+                (translate('PixelfedTab', 'Anyone'), 'public'),
+                (translate('PixelfedTab', 'Followers'), 'followers'),
+                (translate('PixelfedTab', 'Just me'), 'nobody')),
+            default='public', with_multiple=False)
+        group.layout().addRow(translate('PixelfedTab', 'Who can quote'),
+                              self.widget['quote_approval_policy'])
         column.addWidget(group, 0, 0)
-        # create new collection
-        self.widget['new_album'] = QtWidgets.QPushButton(
-            translate('PixelfedTab', 'New collection'))
-        self.widget['new_album'].clicked.connect(self.new_album)
-        column.addWidget(self.widget['new_album'], 1, 0)
         # update alt text
         self.widget['sync_remote'] = QtWidgets.QPushButton(
             translate('PixelfedTab', 'Update remote'))
         self.widget['sync_remote'].clicked.connect(self.sync_remote)
         column.addWidget(self.widget['sync_remote'], 2, 0)
         yield column, 0
-        ## last column is list of albums
-        yield self.album_list(
+        ## last column
+        # list of albums
+        column = self.album_list(
             label=translate('PixelfedTab', 'Add to collections'),
-            max_selected=3), 0
+            max_selected=3)
+        # create new collection
+        self.widget['new_album'] = QtWidgets.QPushButton(
+            translate('PixelfedTab', 'New collection'))
+        self.widget['new_album'].clicked.connect(self.new_album)
+        column.addWidget(self.widget['new_album'], 1, 0)
+        yield column, 0
 
     @QtSlot()
     @catch_all()
@@ -765,6 +781,9 @@ class TabWidget(PhotiniUploader):
         if not self.user_widget.unavailable['comments_disabled']:
             params['status']['comments_disabled'] = ('0', '1')[
                 self.widget['comments_disabled'].isChecked()]
+        if not self.user_widget.unavailable['quote_approval_policy']:
+            params['status']['quote_approval_policy'] = self.widget[
+                'quote_approval_policy'].get_value()
         if not self.user_widget.unavailable['albums']:
             # collections to add post to
             album_ids = self.widget['albums'].get_checked_ids()
