@@ -1304,12 +1304,20 @@ class MD_Keywords(MD_MultiString):
     def human_tags(self):
         return [x for x in self if not self._machine_tag.match(x)]
 
-    def machine_tags(self):
-        # yield keyword, (ns, predicate, value) for each machine tag
-        for keyword in self:
-            match = self._machine_tag.match(keyword)
-            if match:
-                yield keyword, match.groups()
+    def machine_tags(self, ns=None):
+        if ns:
+            machine_tag = re.compile('^' + ns + r':(.+)=(.+)$')
+            # yield (predicate, value) for each ns machine tag
+            for keyword in self:
+                match = machine_tag.match(keyword)
+                if match:
+                    yield match.groups()
+        else:
+            # yield keyword, (ns, predicate, value) for each machine tag
+            for keyword in self:
+                match = self._machine_tag.match(keyword)
+                if match:
+                    yield keyword, match.groups()
 
 
 class MD_Int(MD_Value, int):
