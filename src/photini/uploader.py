@@ -1068,12 +1068,9 @@ class PhotiniUploader(QtWidgets.QWidget):
         return None
 
     def uploaded_id(self, image):
-        if not image.metadata.keywords:
-            return None
-        for keyword, (ns, predicate,
-                      value) in image.metadata.keywords.machine_tags():
-            if ns == self.user_widget.client_data['name'] and predicate in (
-                    'photo_id', 'doc_id', 'id'):
+        for predicate, value in image.metadata.keywords.machine_tags(
+                ns=self.user_widget.client_data['name']):
+            if predicate in ('photo_id', 'doc_id', 'id'):
                 return value
         return None
 

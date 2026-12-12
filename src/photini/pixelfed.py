@@ -674,12 +674,9 @@ class TabWidget(PhotiniUploader):
     def sync_remote(self):
         image_list = {}
         for image in self.app.image_list.get_selected_images():
-            if not image.metadata.keywords:
-                continue
-            for keyword, (ns, predicate,
-                          value) in image.metadata.keywords.machine_tags():
-                if (ns == self.user_widget.client_data['name']
-                        and predicate != 'id'):
+            for predicate, value in image.metadata.keywords.machine_tags(
+                    ns=self.user_widget.client_data['name']):
+                if predicate == 'id':
                     image_list[value] = image
         if not image_list:
             return
