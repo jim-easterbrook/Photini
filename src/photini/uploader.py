@@ -907,12 +907,9 @@ class PhotiniUploader(QtWidgets.QWidget):
             # keywords
             keywords = []
             if image.metadata.keywords:
-                keywords = image.metadata.keywords.human_tags()
-                for keyword, (ns, predicate,
-                              value) in image.metadata.keywords.machine_tags():
-                    if (ns != self.user_widget.client_data['name'] or
-                            predicate not in ('photo_id', 'doc_id', 'id')):
-                        keywords.append(keyword)
+                keywords = [x[0] for x in image.metadata.keywords.match_tags(
+                    r'^(?!(' + self.user_widget.client_data['name'] +
+                    r':(photo_id|doc_id|id)=))')]
                 keywords = [x.replace('"', "'") for x in keywords]
                 for n, keyword in enumerate(keywords):
                     if ',' in keyword:

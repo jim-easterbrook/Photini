@@ -1301,8 +1301,16 @@ class MD_Keywords(MD_MultiString):
             return ';'.join(self)
         return tuple(self)
 
+    def match_tags(self, regex):
+        regex = re.compile(regex)
+        for keyword in self:
+            match = regex.match(keyword)
+            if match:
+                yield keyword, match.groups()
+
     def human_tags(self):
-        return [x for x in self if not self._machine_tag.match(x)]
+        for keyword, groups in self.match_tags(r'^(?!(.+:.+=))'):
+            yield keyword
 
     def machine_tags(self, ns=None):
         if ns:
