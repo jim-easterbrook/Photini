@@ -834,7 +834,7 @@ class TabWidget(PhotiniUploader):
             strings.append(string)
         if result['keywords']:
             # remove punctuation
-            keywords = [re.sub(r'[^\w\s]', '', x, re.UNICODE)
+            keywords = [re.sub(r'[^\w\s]', '', x, flags=re.UNICODE)
                         for x in result['keywords']]
             # convert to #CamelCase
             keywords = ['#' + ''.join([(y, y.capitalize())[y[0].islower()]
