@@ -246,7 +246,7 @@ class UploaderUser(QtWidgets.QGridLayout):
             translate('UploaderTabsAll', 'Log out'))
         self.connect_button.click_start.connect(self.log_in)
         self.connect_button.click_stop.connect(self.log_out)
-        self.addWidget(self.connect_button, 1, 0)
+        self.addWidget(self.connect_button, 2, 0)
         # other init
         self.client_data = {'name': self.config_section}
         if key_store.config.has_section(self.config_section):
@@ -285,9 +285,9 @@ class UploaderUser(QtWidgets.QGridLayout):
     @QtSlot()
     @catch_all()
     def log_out(self):
-        if self.app.user_keys.get_password(self.config_section):
+        if self.get_password():
             self.unauthorise()
-            self.app.user_keys.delete_password(self.config_section)
+            self.set_password(None)
         self.user_data = {}
         self.connection_changed.emit(False)
 
@@ -368,11 +368,14 @@ class UploaderUser(QtWidgets.QGridLayout):
         return self.app.user_keys.get_password(self.config_section)
 
     def set_password(self, password):
-        self.app.user_keys.set_password(self.config_section, password)
+        if password:
+            self.app.user_keys.set_password(self.config_section, password)
+        else:
+            self.app.user_keys.delete_password(self.config_section)
 
 
 class AlbumList(QtWidgets.QWidget):
-    def __init__(self, *arg, max_selected=0, **kw):
+    def __init__(self, *arg, max_selected=0, group_widget=None, **kw):
         super(AlbumList, self).__init__(*arg, **kw)
         self.setLayout(QtWidgets.QVBoxLayout())
         self.layout().setSpacing(0)
@@ -380,7 +383,12 @@ class AlbumList(QtWidgets.QWidget):
             QtWidgets.QLayout.SizeConstraint.SetMinAndMaxSize)
         self.album_widgets = []
         self.max_selected = max_selected
+        self.group_widget = group_widget
         self.checked_widgets = []
+
+    @catch_all()
+    def setEnabled(self, enabled):
+        self.group_widget.setEnabled(enabled)
 
     def add_album(self, album, index=-1):
         widget = QtWidgets.QCheckBox(album['title'].replace('&', '&&'))
@@ -484,7 +492,8 @@ class PhotiniUploader(QtWidgets.QWidget):
         group.layout().addWidget(QtWidgets.QLabel(label))
         scrollarea = QtWidgets.QScrollArea()
         scrollarea.setFrameStyle(scrollarea.Shape.NoFrame)
-        self.widget['albums'] = AlbumList(max_selected=max_selected)
+        self.widget['albums'] = AlbumList(
+            max_selected=max_selected, group_widget=group)
         scrollarea.setWidget(self.widget['albums'])
         group.layout().addWidget(scrollarea)
         column.addWidget(group, 0, 0)
@@ -1059,12 +1068,9 @@ class PhotiniUploader(QtWidgets.QWidget):
         return None
 
     def uploaded_id(self, image):
-        if not image.metadata.keywords:
-            return None
-        for keyword, (ns, predicate,
-                      value) in image.metadata.keywords.machine_tags():
-            if ns == self.user_widget.client_data['name'] and predicate in (
-                    'photo_id', 'doc_id', 'id'):
+        for predicate, value in image.metadata.keywords.machine_tags(
+                ns=self.user_widget.client_data['name']):
+            if predicate in ('photo_id', 'doc_id', 'id'):
                 return value
         return None
 
