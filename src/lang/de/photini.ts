@@ -41,7 +41,7 @@
     </message>
     <message>
         <source>Location ID</source>
-        <translation type="unfinished"></translation>
+        <translation>Location ID</translation>
     </message>
     <message>
         <source>All &quot;{tab}&quot; address data</source>
@@ -183,7 +183,7 @@
     </message>
     <message>
         <source>show Photini version information and exit</source>
-        <translation type="unfinished"></translation>
+        <translation>Photini Versionsinformation anzeigen und schließen</translation>
     </message>
     <message>
         <source>files or directories to open</source>
@@ -191,7 +191,7 @@
     </message>
     <message>
         <source>restore config from a backup</source>
-        <translation type="unfinished"></translation>
+        <translation>Einstellungen aus Backup wiederherstellen</translation>
     </message>
 </context>
 <context>
@@ -258,7 +258,7 @@
     </message>
     <message>
         <source>Enter the name(s) of the person(s) shown in this image.</source>
-        <translation type="unfinished"></translation>
+        <translation>Name(n) der Person(en) eingeben, die auf dem Bild zu sehen ist/sind.</translation>
     </message>
     <message>
         <source>Descriptive metadata</source>
@@ -359,7 +359,7 @@
     </message>
     <message>
         <source>List separator</source>
-        <translation type="unfinished"></translation>
+        <translation>Listen Trenner</translation>
     </message>
     <message>
         <source>location pin (selected)</source>
