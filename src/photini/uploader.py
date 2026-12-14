@@ -1065,10 +1065,10 @@ class PhotiniUploader(QtWidgets.QWidget):
         return None
 
     def uploaded_id(self, image):
-        for predicate, value in image.metadata.keywords.machine_tags(
-                ns=self.user_widget.client_data['name']):
-            if predicate in ('photo_id', 'doc_id', 'id'):
-                return value
+        for keyword, groups in image.metadata.keywords.match_tags(
+                r'^' + self.user_widget.client_data['name'] +
+                r':(photo_id|doc_id|id)=(.+)$'):
+            return groups[1]
         return None
 
     @QtSlot()
