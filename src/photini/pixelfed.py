@@ -92,9 +92,29 @@ class PixelfedSession(UploaderSession):
             return None
         return rsp
 
+    def paginated_api_call(self, endpoint, method='GET', **params):
+        self.open_connection()
+        url = self.client_data['api_base_url'] + endpoint
+        rsp = self.check_response(
+            self.api.request(method, url, **params), decode=False)
+        while True:
+            if rsp is None:
+                self.close_connection()
+                break
+            if 'error' in rsp:
+                logger.error('%s: %s', endpoint, rsp['error'])
+                break
+            yield rsp.json()
+            if 'next' in rsp.links:
+                rsp = self.check_response(
+                    self.api.get(rsp.links['next']['url']), decode=False)
+            else:
+                break
+
     def upload_files(self, upload_list):
         media_ids = []
         licence = None
+        default_licence = None
         upload_count = 0
         for image, convert, params in upload_list:
             upload_count += 1
@@ -102,48 +122,77 @@ class PixelfedSession(UploaderSession):
                 'label': '{} ({}/{})'.format(os.path.basename(image.path),
                                              upload_count, len(upload_list)),
                 'busy': True})
-            default_licence = params['default_license']
-            licence = licence or default_licence
-            # set licence
-            if params['license'] != licence:
-                data = {'license': params['license']}
-                rsp = self.api_call(
-                    '/api/v1/accounts/update_credentials', 'PATCH', data=data)
-                if rsp:
-                    licence = params['license']
-            # upload media
-            fields = dict(params['media'])
-            with self.open_file(image, convert) as (image_type, fileobj):
-                fields['file'] = (params['file_name'], fileobj, image_type)
-                data = MultipartEncoderMonitor(
-                    MultipartEncoder(fields=fields), self.progress)
-                self.upload_progress.emit({'busy': False})
-                rsp = self.api_call('/api/v2/media', method='POST', data=data,
-                                    headers={'Content-Type': data.content_type})
-            self.upload_progress.emit({'busy': True})
-            if rsp is None:
-                self.upload_progress.emit({
-                    'error': (image, 'Image upload failed')})
-                return
-            media_ids.append((image, rsp['id']))
+            if params['function']:
+                # image is to be uploaded
+                default_licence = params['default_license']
+                licence = licence or default_licence
+                # set licence
+                if params['license'] != licence:
+                    data = {'license': params['license']}
+                    rsp = self.api_call(
+                        '/api/v1/accounts/update_credentials', 'PATCH', data=data)
+                    if rsp:
+                        licence = params['license']
+                # upload media
+                fields = dict(params['media'])
+                with self.open_file(image, convert) as (image_type, fileobj):
+                    fields['file'] = (params['file_name'], fileobj, image_type)
+                    data = MultipartEncoderMonitor(
+                        MultipartEncoder(fields=fields), self.progress)
+                    self.upload_progress.emit({'busy': False})
+                    rsp = self.api_call('/api/v2/media', method='POST', data=data,
+                                        headers={'Content-Type': data.content_type})
+                self.upload_progress.emit({'busy': True})
+                if rsp is None:
+                    self.upload_progress.emit({
+                        'error': (image, 'Image upload failed')})
+                    return
+                media_ids.append((image, rsp['id']))
+            elif 'description' in params['media']:
+                # replace alt text
+                for media_id in params['media_ids']:
+                    rsp = self.api_call('/api/v1/media/' + media_id,
+                                        method='PUT', data=params['media'])
+            for post_id in params['post_ids']:
+                # update existing status
+                status = params['status']
+                data = {}
+                for key in ('status', 'spoiler_text', 'sensitive'):
+                    if key in status:
+                        data[key] = status[key]
+                if data:
+                    rsp = self.api_call('/api/v1/statuses/' + post_id,
+                                        method='PUT', data=data)
+                if 'quote_approval_policy' in status:
+                    rsp = self.api_call(
+                        '/api/v1/statuses/' + post_id + '/interaction_policy',
+                        method='PUT', data={'quote_approval_policy':
+                                            status['quote_approval_policy']})
+                if 'collection_ids[]' in status:
+                    data = {'post_id': post_id}
+                    for collection_id in status['collection_ids[]']:
+                        data['collection_id'] = collection_id
+                        rsp = self.api_call('/api/v1.1/collections/add',
+                                            method='POST', params=data)
         # reset licence
         if licence != default_licence:
             data = {'license': default_licence}
             rsp = self.api_call(
                 '/api/v1/accounts/update_credentials', 'PATCH', data=data)
-        # upload status
-        data = dict(params['status'])
-        data['media_ids[]'] = [x[1] for x in media_ids]
-        rsp = self.api_call(
-            '/api/v1/statuses', method='POST', data=data)
-        if rsp is None:
-            self.upload_progress.emit({'error': (image, 'Post status failed')})
-            return
-        # store photo ids in image keywords, in main thread
-        for image, media_id in media_ids:
-            self.upload_progress.emit({
-                'keyword': (image, '{}:id={}'.format(
-                    self.client_data['name'], media_id))})
+        if media_ids:
+            # upload status for newly uploaded images
+            data = dict(params['status'])
+            data['media_ids[]'] = [x[1] for x in media_ids]
+            rsp = self.api_call(
+                '/api/v1/statuses', method='POST', data=data)
+            if rsp is None:
+                self.upload_progress.emit({'error': (image, 'Post status failed')})
+                return
+            # store photo ids in image keywords, in main thread
+            for image, media_id in media_ids:
+                self.upload_progress.emit({
+                    'keyword': (image, '{}:id={}'.format(
+                        self.client_data['name'], media_id))})
 
 
 def cfg_get(value, key, *arg):
@@ -735,58 +784,119 @@ class TabWidget(PhotiniUploader):
         return None
 
     def get_upload_params(self, image, state):
+        # get user preferences for this upload
+        upload_prefs, replace_prefs, photo_id = self.replace_dialog(image)
+        if not upload_prefs:
+            # user cancelled dialog or chose to do nothing
+            return None
         if 'ask_alt_text' not in state:
             state['ask_alt_text'] = self.user_widget.compose_settings[
                                                         'media_descriptions']
-        params = {'media': {}, 'status': {}}
-        params['file_name'] = os.path.basename(image.path)
+        params = {'file_name': os.path.basename(image.path),
+                  'media': {}, 'status': {}, 'media_ids': [], 'post_ids': []}
+        # set upload function (only for compatibility with other uploaders)
+        if upload_prefs['new_photo']:
+            params['function'] = 'XXX'
+        else:
+            params['function'] = None
+            for keyword, groups in image.metadata.keywords.match_tags(
+                    r'^' + self.user_widget.client_data['name'] +
+                    r':id=(.+)$'):
+                params['media_ids'].append(groups[0])
+        post_ids_needed = False
         # 'description' is the ALT text for an image
-        params['media']['description'] = self.alt_text(image)
-        if state['ask_alt_text'] and not params['media']['description']:
-            dialog = QtWidgets.QMessageBox(parent=self)
-            dialog.setWindowTitle(
-                translate('PixelfedTab', 'Photini: alt text'))
-            dialog.setText('<h3>{}</h3>'.format(
-                translate('PixelfedTab', 'Missing alt text.')))
-            dialog.setInformativeText(translate(
-                'PixelfedTab', 'File "{file_name}" does not have any'
-                ' "alt text" for accessibility.'
-                ' Would you like to upload it anyway?').format(
-                    file_name=os.path.basename(image.path)))
-            dialog.setStandardButtons(dialog.StandardButton.Yes |
-                                      dialog.StandardButton.YesToAll |
-                                      dialog.StandardButton.Abort)
-            dialog.setIcon(dialog.Icon.Warning)
-            result = execute(dialog)
-            if result == dialog.StandardButton.YesToAll:
-                state['ask_alt_text'] = False
-            elif result == dialog.StandardButton.Abort:
-                return 'abort'
-        focus = self.focus(image)
-        if focus:
-            params['media']['focus'] = '{:f},{:f}'.format(*focus)
-        params['license'] = self.widget['license'].get_value()
-        params['default_license'] = int(
-            self.user_widget.compose_settings['default_license'])
-        # 'status' is the text that accompanies the media
-        for key in ('status', 'spoiler_text', 'visibility'):
-            params['status'][key] = self.widget[key].get_value()
-        params['status']['status'] = params[
-            'status']['status'] or params['file_name']
-        params['status']['sensitive'] = ('0', '1')[
-            self.widget['sensitive'].isChecked()]
-        if not self.user_widget.unavailable['comments_disabled']:
-            params['status']['comments_disabled'] = ('0', '1')[
-                self.widget['comments_disabled'].isChecked()]
-        if not self.user_widget.unavailable['quote_approval_policy']:
-            params['status']['quote_approval_policy'] = self.widget[
-                'quote_approval_policy'].get_value()
-        if not self.user_widget.unavailable['albums']:
-            # collections to add post to
-            album_ids = self.widget['albums'].get_checked_ids()
-            if album_ids:
-                params['status']['collection_ids[]'] = album_ids
+        if upload_prefs['new_photo'] or replace_prefs['description']:
+            params['media']['description'] = self.alt_text(image)
+            if state['ask_alt_text'] and not params['media']['description']:
+                dialog = QtWidgets.QMessageBox(parent=self)
+                dialog.setWindowTitle(
+                    translate('PixelfedTab', 'Photini: alt text'))
+                dialog.setText('<h3>{}</h3>'.format(
+                    translate('PixelfedTab', 'Missing alt text.')))
+                dialog.setInformativeText(translate(
+                    'PixelfedTab', 'File "{file_name}" does not have any'
+                    ' "alt text" for accessibility.'
+                    ' Would you like to upload it anyway?').format(
+                        file_name=os.path.basename(image.path)))
+                dialog.setStandardButtons(dialog.StandardButton.Yes |
+                                          dialog.StandardButton.YesToAll |
+                                          dialog.StandardButton.Abort)
+                dialog.setIcon(dialog.Icon.Warning)
+                result = execute(dialog)
+                if result == dialog.StandardButton.YesToAll:
+                    state['ask_alt_text'] = False
+                elif result == dialog.StandardButton.Abort:
+                    return 'abort'
+        if upload_prefs['new_photo']:
+            focus = self.focus(image)
+            if focus:
+                params['media']['focus'] = '{:f},{:f}'.format(*focus)
+            params['license'] = self.widget['license'].get_value()
+            params['default_license'] = int(
+                self.user_widget.compose_settings['default_license'])
+            params['status']['visibility'] = self.widget[
+                'visibility'].get_value()
+            if not self.user_widget.unavailable['comments_disabled']:
+                params['status']['comments_disabled'] = ('0', '1')[
+                    self.widget['comments_disabled'].isChecked()]
+        # 'status' is the text caption that accompanies the media
+        if upload_prefs['new_photo'] or replace_prefs['status']:
+            params['status']['status'] = self.widget[
+                'status'].get_value() or params['file_name']
+            post_ids_needed = True
+        if upload_prefs['new_photo'] or replace_prefs['spoiler_text']:
+            params['status']['spoiler_text'] = self.widget[
+                'spoiler_text'].get_value()
+            post_ids_needed = True
+        if upload_prefs['new_photo'] or replace_prefs['sensitive']:
+            params['status']['sensitive'] = ('0', '1')[
+                self.widget['sensitive'].isChecked()]
+            post_ids_needed = True
+        if upload_prefs['new_photo'] or replace_prefs['quote_approval_policy']:
+            if not self.user_widget.unavailable['quote_approval_policy']:
+                params['status']['quote_approval_policy'] = self.widget[
+                    'quote_approval_policy'].get_value()
+                post_ids_needed = True
+        if upload_prefs['new_photo'] or replace_prefs['albums']:
+            if not self.user_widget.unavailable['albums']:
+                # collections to add post to
+                album_ids = self.widget['albums'].get_checked_ids()
+                if album_ids:
+                    params['status']['collection_ids[]'] = album_ids
+                post_ids_needed = True
+        if post_ids_needed and not upload_prefs['new_photo']:
+            # find post(s) containing this image
+            seeking = list(params['media_ids'])
+            with Busy():
+                with self.user_widget.session(parent=self) as session:
+                    for rsp in session.paginated_api_call(
+                            '/api/v1/accounts/{}/statuses'.format(
+                                self.user_widget.user_data['id']),
+                            params={'only_media': True}):
+                        for post in rsp:
+                            for media in post['media_attachments']:
+                                if media['id'] in seeking:
+                                    params['post_ids'].append(post['id'])
+                                    seeking.remove(media['id'])
+                        if not seeking:
+                            break
         return params
+
+    def replace_dialog(self, image):
+        return super(TabWidget, self).replace_dialog(
+            image, (('status',
+                     translate('PixelfedTab', 'Replace post caption')),
+                    ('spoiler_text',
+                     translate('PixelfedTab', 'Replace spoiler text')),
+                    ('sensitive',
+                     translate('PixelfedTab', 'Change sensitive setting')),
+                    ('quote_approval_policy',
+                     translate('PixelfedTab', 'Change who can quote')),
+                    ('description',
+                     translate('PixelfedTab', 'Replace alt text')),
+                    ('albums',
+                     translate('PixelfedTab', 'Add to selected collections')),),
+            replace=False)
 
     def enable_upload_button(self, selection=None):
         selection = selection or self.app.image_list.get_selected_images()

@@ -785,7 +785,11 @@ class PhotiniUploader(QtWidgets.QWidget):
                 break
             if not params:
                 continue
-            convert = self.get_conversion_function(image, state, params)
+            if params['function']:
+                # not a metadata only upload
+                convert = self.get_conversion_function(image, state, params)
+            else:
+                convert = None
             if convert == 'omit':
                 continue
             upload_list.append((image, convert, params))
@@ -879,7 +883,7 @@ class PhotiniUploader(QtWidgets.QWidget):
             self.buttons['sync'].setEnabled(
                 len(selection) > 0 and self.user_widget.connect_button.is_checked())
 
-    def get_upload_params(self, image, first_time=True):
+    def get_upload_params(self, image, state):
         # only used by Flickr & Ipernity, which have a lot in common
         # get user preferences for this upload
         upload_prefs, replace_prefs, photo_id = self.replace_dialog(image)
