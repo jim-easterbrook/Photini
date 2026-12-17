@@ -322,7 +322,6 @@ class PixelfedUser(UploaderUser):
             self.unavailable['new_album'] = collections_api != '1.2'
             # alt text can be updated if pixelfed_version >= 0.10.6
             self.unavailable['description'] = pixelfed_version < (0, 10, 6)
-            self.unavailable['sync_remote'] = pixelfed_version < (0, 10, 6)
             media = mastodon_config['media_attachments']
             self.supported_mime_types = media['supported_mime_types']
             self.max_size = {
@@ -669,22 +668,17 @@ class TabWidget(PhotiniUploader):
         group.layout().addRow(translate('PixelfedTab', 'Who can quote'),
                               self.widget['quote_approval_policy'])
         column.addWidget(group, 0, 0)
-        # update alt text
-        self.widget['sync_remote'] = QtWidgets.QPushButton(
-            translate('PixelfedTab', 'Update remote'))
-        self.widget['sync_remote'].clicked.connect(self.sync_remote)
-        column.addWidget(self.widget['sync_remote'], 2, 0)
+        # create new collection
+        self.widget['new_album'] = QtWidgets.QPushButton(
+            translate('PixelfedTab', 'New collection'))
+        self.widget['new_album'].clicked.connect(self.new_album)
+        column.addWidget(self.widget['new_album'], 2, 0)
         yield column, 0
         ## last column
         # list of albums
         column = self.album_list(
             label=translate('PixelfedTab', 'Add to collections'),
             max_selected=3)
-        # create new collection
-        self.widget['new_album'] = QtWidgets.QPushButton(
-            translate('PixelfedTab', 'New collection'))
-        self.widget['new_album'].clicked.connect(self.new_album)
-        column.addWidget(self.widget['new_album'], 1, 0)
         yield column, 0
 
     @QtSlot()
@@ -719,24 +713,6 @@ class TabWidget(PhotiniUploader):
 
     def get_selected_images(self):
         return self.widget['thumb_list'].get_selected_images()
-
-    @QtSlot()
-    @catch_all()
-    def sync_remote(self):
-        image_list = {}
-        for image in self.app.image_list.get_selected_images():
-            for keyword, groups in image.metadata.keywords.match_tags(
-                    r'^' + self.user_widget.client_data['name'] +
-                    r':id=(.+)$'):
-                image_list[groups[0]] = image
-        if not image_list:
-            return
-        with Busy():
-            with self.user_widget.session(parent=self) as session:
-                for media_id, image in image_list.items():
-                    data = {'description': self.alt_text(image)}
-                    session.api_call(
-                        '/api/v1/media/{}'.format(media_id), 'PUT', data=data)
 
     def alt_text(self, image):
         description = []
@@ -910,7 +886,6 @@ class TabWidget(PhotiniUploader):
             self.buttons['upload'].setEnabled(False)
         self.widget['thumb_list'].new_selection(selection)
         enabled = self.widget['status'].isEnabled()
-        self.widget['sync_remote'].setEnabled(enabled and bool(selection))
         self.widget['auto_status'].setEnabled(
             enabled and (len(selection) > 0 and len(selection) <=
                          self.widget['thumb_list'].max_media_attachments))
