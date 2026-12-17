@@ -320,6 +320,8 @@ class PixelfedUser(UploaderUser):
             self.unavailable['quote_approval_policy'] = not (
                 mastodon_api >= 7 or pixelfed_version >= (0, 0, 1))
             self.unavailable['new_album'] = collections_api != '1.2'
+            # alt text can be updated if pixelfed_version >= 0.10.6
+            self.unavailable['description'] = pixelfed_version < (0, 10, 6)
             self.unavailable['sync_remote'] = pixelfed_version < (0, 10, 6)
             media = mastodon_config['media_attachments']
             self.supported_mime_types = media['supported_mime_types']

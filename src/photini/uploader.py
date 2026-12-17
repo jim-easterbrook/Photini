@@ -536,8 +536,9 @@ class PhotiniUploader(QtWidgets.QWidget):
                 if widget:
                     widget.setEnabled(enabled)
         for key in self.user_widget.unavailable:
-            self.widget[key].setEnabled(
-                enabled and not self.user_widget.unavailable[key])
+            if key in self.widget:
+                self.widget[key].setEnabled(
+                    enabled and not self.user_widget.unavailable[key])
 
     def refresh(self):
         if not self.user_widget.connect_button.is_checked():
@@ -961,8 +962,12 @@ class PhotiniUploader(QtWidgets.QWidget):
         two_columns = QtWidgets.QHBoxLayout()
         column = QtWidgets.QVBoxLayout()
         for key in replace_options:
-            upload_options['new_photo'].toggled.connect(
-                replace_options[key].setDisabled)
+            if self.user_widget.unavailable.get(key):
+                replace_options[key].setDisabled(True)
+                replace_options[key].setChecked(False)
+            else:
+                upload_options['new_photo'].toggled.connect(
+                    replace_options[key].setDisabled)
             column.addWidget(replace_options[key])
         two_columns.addLayout(column)
         column = QtWidgets.QVBoxLayout()
