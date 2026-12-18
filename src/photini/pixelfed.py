@@ -183,11 +183,21 @@ class PixelfedSession(UploaderSession):
             # upload status for newly uploaded images
             data = dict(params['status'])
             data['media_ids[]'] = [x[1] for x in media_ids]
-            rsp = self.api_call(
-                '/api/v1/statuses', method='POST', data=data)
+            # up to 3 collections can be included in status post
+            if 'collection_ids[]' in data:
+                collection_ids = data['collection_ids[]'][3:]
+                data['collection_ids[]'] = data['collection_ids[]'][:3]
+            rsp = self.api_call('/api/v1/statuses', method='POST', data=data)
             if rsp is None:
                 self.upload_progress.emit({'error': (image, 'Post status failed')})
                 return
+            # remaining collections added individually
+            if 'collection_ids[]' in data and rsp['visibility'] != 'private':
+                data = {'post_id': rsp['id']}
+                for collection_id in collection_ids:
+                    data['collection_id'] = collection_id
+                    rsp = self.api_call('/api/v1.1/collections/add',
+                                        method='POST', params=data)
             # store photo ids in image keywords, in main thread
             for image, media_id in media_ids:
                 self.upload_progress.emit({
@@ -677,8 +687,7 @@ class TabWidget(PhotiniUploader):
         ## last column
         # list of albums
         column = self.album_list(
-            label=translate('PixelfedTab', 'Add to collections'),
-            max_selected=3)
+            label=translate('PixelfedTab', 'Add to collections'))
         yield column, 0
 
     @QtSlot()
@@ -854,8 +863,16 @@ class TabWidget(PhotiniUploader):
                         for post in rsp:
                             for media in post['media_attachments']:
                                 if media['id'] in seeking:
-                                    params['post_ids'].append(post['id'])
+                                    if post['visibility'] == 'private':
+                                        logger.error(
+                                            '%s: cannot add private post to'
+                                            ' collection',
+                                            os.path.basename(image.path))
+                                    else:
+                                        params['post_ids'].append(post['id'])
                                     seeking.remove(media['id'])
+                            if not seeking:
+                                break
                         if not seeking:
                             break
         return params

@@ -375,14 +375,13 @@ class UploaderUser(QtWidgets.QGridLayout):
 
 
 class AlbumList(QtWidgets.QWidget):
-    def __init__(self, *arg, max_selected=0, group_widget=None, **kw):
+    def __init__(self, *arg, group_widget=None, **kw):
         super(AlbumList, self).__init__(*arg, **kw)
         self.setLayout(QtWidgets.QVBoxLayout())
         self.layout().setSpacing(0)
         self.layout().setSizeConstraint(
             QtWidgets.QLayout.SizeConstraint.SetMinAndMaxSize)
         self.album_widgets = []
-        self.max_selected = max_selected
         self.group_widget = group_widget
         self.checked_widgets = []
 
@@ -396,8 +395,6 @@ class AlbumList(QtWidgets.QWidget):
             widget.setToolTip('<p>' + album['description'] + '</p>')
         widget.setEnabled(album['writeable'])
         widget.setProperty('id', album['id'])
-        if self.max_selected:
-            widget.stateChanged.connect(self.state_changed)
         if index >= 0:
             self.layout().insertWidget(index, widget)
             self.album_widgets.insert(index, widget)
@@ -405,19 +402,6 @@ class AlbumList(QtWidgets.QWidget):
             self.layout().addWidget(widget)
             self.album_widgets.append(widget)
         return widget
-
-    @QtSlot(int)
-    @catch_all()
-    def state_changed(self, state):
-        for widget in list(self.checked_widgets):
-            if not widget.isChecked():
-                self.checked_widgets.remove(widget)
-        for widget in self.get_checked_widgets():
-            if widget not in self.checked_widgets:
-                self.checked_widgets.append(widget)
-        while len(self.checked_widgets) > self.max_selected:
-            widget = self.checked_widgets.pop(0)
-            widget.setChecked(False)
 
     def clear_albums(self):
         for widget in self.album_widgets:
@@ -481,7 +465,7 @@ class PhotiniUploader(QtWidgets.QWidget):
         # initialise as not connected
         self.connection_changed(False)
 
-    def album_list(self, label=None, max_selected=0):
+    def album_list(self, label=None):
         # list of albums widget
         column = QtWidgets.QGridLayout()
         column.setContentsMargins(0, 0, 0, 0)
@@ -492,8 +476,7 @@ class PhotiniUploader(QtWidgets.QWidget):
         group.layout().addWidget(QtWidgets.QLabel(label))
         scrollarea = QtWidgets.QScrollArea()
         scrollarea.setFrameStyle(scrollarea.Shape.NoFrame)
-        self.widget['albums'] = AlbumList(
-            max_selected=max_selected, group_widget=group)
+        self.widget['albums'] = AlbumList(group_widget=group)
         scrollarea.setWidget(self.widget['albums'])
         group.layout().addWidget(scrollarea)
         column.addWidget(group, 0, 0)
